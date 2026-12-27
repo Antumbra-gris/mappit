@@ -1,0 +1,127 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><title>Mappit</title><meta name="apple-mobile-web-app-title" content="Mappit">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
+<style>
+:root{--bg:#fff;--ink:#14233b;--line:#d8dee8;--go:#1746a2}
+@media(prefers-color-scheme:dark){:root{--bg:#14233b;--ink:#f2f5fa;--line:#35486a;--go:#7ea6ff}}
+html,body{height:100%;margin:0;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+body{display:flex;flex-direction:column}
+header,footer{padding:8px 10px;display:flex;gap:6px;flex-wrap:wrap}
+header{padding-top:calc(8px + env(safe-area-inset-top))}
+footer{padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+#map{flex:1;min-height:200px}
+#list{max-height:28%;overflow:auto;padding:0 10px}
+.row{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}
+.row span{flex:1}
+input,select,button,a.b{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);text-decoration:none}
+a.b{color:var(--go)} input{flex:1;min-width:0}
+.me{width:60px;height:60px;position:relative}.me i{position:absolute;left:20px;top:20px;width:14px;height:14px;border:3px solid #fff;border-radius:50%;background:#12a150}.me b{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from -30deg,#12a150bb 60deg,#0000 0);-webkit-mask:radial-gradient(#000 35%,#0000 72%);display:none}
+</style></head><body>
+<header><select id="radius"><option value="500">Within 500 m</option><option value="1000" selected>Within 1 km</option><option value="3000">Within 3 km</option><option value="0">All places</option></select>
+<select id="cat"><option value="">Everything</option></select><button id="edit">Categories</button>
+<button id="me">Find me</button><small style="align-self:center">v3</small></header>
+<div id="map"></div><div id="list"></div>
+<footer><input id="q" placeholder="Name, or lat, lng, or long Maps link"><button id="add">Add</button>
+<button id="save">Back up</button><button id="load">Restore</button><input id="file" type="file" accept=".json" hidden></footer>
+<script>
+const $=id=>document.getElementById(id);
+let places=[];try{places=JSON.parse(localStorage.places||'[]')}catch(e){}
+const map=L.map('map').setView([48.8566,2.3522],13);
+L.maplibreGL({style:'https://tiles.openfreemap.org/styles/positron'}).addTo(map);
+const pins=L.layerGroup().addTo(map);let here,dot;
+let cats=['Food','Shop','Sight'];try{cats=JSON.parse(localStorage.cats)||cats}catch(e){}
+function fillCats(){
+ places.forEach(p=>{if(p.cat&&!cats.includes(p.cat))cats.push(p.cat)});
+ const sel=$('cat').value;$('cat').replaceChildren(new Option('Everything',''),...cats.map(c=>new Option(c,c)));
+ $('cat').value=cats.includes(sel)?sel:'';
+}
+const saveCats=()=>{try{localStorage.cats=JSON.stringify(cats)}catch(e){}fillCats();draw()};
+const pick=()=>cats.map((c,i)=>`${i+1} ${c}`).join(', ');
+const persist=()=>{try{localStorage.places=JSON.stringify(places)}catch(e){alert('Could not save. Use Back up.')}};
+function draw(){
+ pins.clearLayers();$('list').textContent='';
+ const r=+$('radius').value,c=$('cat').value,from=here||map.getCenter();
+ places.map(p=>({p,d:map.distance(from,[p.lat,p.lng])}))
+ .filter(x=>(!r||x.d<=r)&&(!c||x.p.cat===c)).sort((a,b)=>a.d-b.d)
+ .forEach(({p,d})=>{
+  const url=`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=walking`;
+  const label=document.createElement('span');label.textContent=`${p.name}, ${d<1000?Math.round(d)+' m':(d/1000).toFixed(1)+' km'}`;
+  L.circleMarker([p.lat,p.lng],{radius:9,color:'#fff',fillColor:'#d6246e',fillOpacity:1}).bindPopup(label.cloneNode(true)).addTo(pins);
+  const row=document.createElement('div');row.className='row';
+  const go=document.createElement('a');go.className='b';go.href=url;go.target='_blank';go.textContent='Go';
+  const del=document.createElement('button');del.textContent='✕';del.ariaLabel='Delete';
+  del.onclick=()=>{if(confirm('Delete '+p.name+'?')){places.splice(places.indexOf(p),1);persist();draw()}};
+  label.onclick=()=>map.setView([p.lat,p.lng],17);
+  const sel=document.createElement('select');sel.ariaLabel='Category';sel.append(...cats.map(c=>new Option(c,c)));sel.value=p.cat;
+  sel.onchange=()=>{p.cat=sel.value;persist();draw()};
+  row.append(label,sel,go,del);$('list').append(row)});
+ if(!$('list').children.length)$('list').textContent='No saved places here. Add one below, tap the map, or choose “All places”.';
+}
+function add(lat,lng,suggest){
+ const name=prompt('Name this place',suggest||'');if(!name)return;
+ const n=prompt('Category number: '+pick(),'1');
+ places.push({name,lat,lng,cat:cats[n-1]||cats[0]});persist();draw();
+}
+map.on('click',e=>add(e.latlng.lat,e.latlng.lng));
+map.on('moveend',()=>{if(!here)draw()});
+$('add').onclick=async()=>{
+ const q=$('q').value.trim();if(!q)return;
+ const m=q.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/)||q.match(/(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
+ if(m){add(+m[1],+m[2]);$('q').value='';return}
+ try{const j=await(await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q))).json();
+  if(!j[0])return alert('Not found. Add the city, or tap the spot on the map.');
+  map.setView([+j[0].lat,+j[0].lon],17);
+  if(confirm('Found: '+j[0].display_name+'\nSave it?')){add(+j[0].lat,+j[0].lon,q);$('q').value=''}
+ }catch(e){alert('Search failed. Check your connection.')}
+};
+$('radius').onchange=$('cat').onchange=draw;
+let watch;
+const found=()=>{$('me').textContent='Find me'};
+$('edit').onclick=()=>{
+ const n=prompt('To rename, type its number: '+pick()+'. To add a new category, type 0.');if(n===null)return;
+ const old=cats[n-1];if(n.trim()!=='0'&&!old)return;
+ const name=(prompt(old?'New name for '+old:'Name of the new category',old||'')||'').trim();
+ if(!name||cats.includes(name))return;
+ if(old){cats[n-1]=name;places.forEach(p=>{if(p.cat===old)p.cat=name});if($('cat').value===old)$('cat').value='';persist()}else cats.push(name);
+ saveCats();
+};
+let heading,listening;
+function point(){
+ const b=dot&&dot.getElement()&&dot.getElement().querySelector('b');
+ if(b&&heading!==undefined){b.style.display='block';b.style.transform=`rotate(${heading}deg)`}
+}
+function turn(e){
+ let h=e.webkitCompassHeading;
+ if(h===undefined){if(!e.absolute||e.alpha===null)return;h=360-e.alpha}
+ heading=(h+((screen.orientation&&screen.orientation.angle)??window.orientation??0))%360;point();
+}
+async function compass(){
+ if(listening||!window.DeviceOrientationEvent)return;
+ try{if(DeviceOrientationEvent.requestPermission&&await DeviceOrientationEvent.requestPermission()!=='granted')return}catch(e){return}
+ listening=true;
+ addEventListener('ondeviceorientationabsolute' in window?'deviceorientationabsolute':'deviceorientation',turn);
+}
+$('me').onclick=()=>{
+ compass();
+ if(here){map.setView(here,16);return}
+ if(watch!==undefined)navigator.geolocation.clearWatch(watch);
+ $('me').textContent='Finding…';
+ watch=navigator.geolocation.watchPosition(p=>{
+  const first=!here;here=L.latLng(p.coords.latitude,p.coords.longitude);found();
+  if(!dot){dot=L.marker(here,{icon:L.divIcon({className:'',html:'<div class="me"><b></b><i></i></div>',iconSize:[60,60],iconAnchor:[30,30]}),interactive:false,zIndexOffset:1000}).addTo(map);point()}else dot.setLatLng(here);
+  if(first)map.setView(here,16);draw()},
+ e=>{if(here)return;found();alert(e.code===1?'Location is blocked. In iPad Settings, allow Location for this browser, then reload.':'Could not get your location yet. Check that Location Services is on, then try again.')},
+ {enableHighAccuracy:true,timeout:20000});
+};
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({places,cats})],{type:'application/json'}));a.download='mappit-backup.json';a.click()};
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text()),j=Array.isArray(d)?d:d.places;
+ (d.cats||[]).forEach(c=>{if(!cats.includes(c))cats.push(c)});
+ j.filter(p=>p.name&&isFinite(p.lat)&&isFinite(p.lng)).forEach(p=>{if(!places.some(o=>o.name===p.name&&o.lat===p.lat))places.push(p)});persist();saveCats()}catch(x){alert('That is not a backup file.')}};
+fillCats();draw();
+</script></body></html>
