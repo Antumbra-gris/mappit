@@ -1,0 +1,177 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><title>Mappit</title><meta name="apple-mobile-web-app-title" content="Mappit">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
+<style>
+:root{--bg:#fff;--ink:#14233b;--line:#d8dee8;--go:#1746a2}
+@media(prefers-color-scheme:dark){:root{--bg:#14233b;--ink:#f2f5fa;--line:#35486a;--go:#7ea6ff}}
+html,body{height:100%;margin:0;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+body{display:flex;flex-direction:column}
+header,footer{padding:8px 10px;display:flex;gap:6px;flex-wrap:wrap}
+header{padding-top:calc(8px + env(safe-area-inset-top))}
+footer{padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+#map{flex:1;min-height:200px}
+#list{max-height:28%;overflow:auto;padding:0 10px}
+.row{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}
+.row span{flex:1}
+input,select,button,a.b{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);text-decoration:none}
+a.b{color:var(--go)} input{flex:1;min-width:0}
+.me{width:60px;height:60px;position:relative}.me i{position:absolute;left:20px;top:20px;width:14px;height:14px;border:3px solid #fff;border-radius:50%;background:#12a150}.me b{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from -30deg,#12a150bb 60deg,#0000 0);-webkit-mask:radial-gradient(#000 35%,#0000 72%);display:none}
+
+.row span{cursor:pointer}
+input,select,button{height:36px;padding:4px 10px}
+#q{border-radius:18px;padding:4px 14px}
+#add{width:36px;padding:0;border:0;border-radius:50%;background:#14653f;display:grid;place-items:center}
+#me{width:36px;padding:2px;border:0;background:none}
+#me.busy{animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+.pin{width:18px;height:18px;border-radius:50%;border:2px solid #fff;background:#555;box-sizing:border-box}
+.red .pin{background:#d32f2f}
+.hop .pin{animation:hop .6s 2}
+@keyframes hop{40%{transform:translateY(-14px)}}
+.me i,.me b{box-sizing:content-box}
+.me i{background:#14653f}
+.me b{background:conic-gradient(from -30deg,#14653fbb 60deg,#0000 0)}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);width:min(320px,85vw)}
+dialog button,dialog select{display:block;width:100%;margin-top:8px;height:auto;min-height:40px}</style></head><body>
+<header><select id="radius" aria-label="Distancia"><option value="500">500 m</option><option value="1000" selected>1 km</option><option value="3000">3 km</option><option value="0">Todo</option></select>
+<select id="cat" aria-label="Categoría"></select><button id="edit">Categorías</button>
+<button id="me" aria-label="Mi ubicación"><svg width="30" height="30" viewBox="-40 -40 80 80"><path fill="none" stroke="#14653f" stroke-width="7" stroke-linecap="round" d="M10-30A32 32 0 0 1 30-10M30 10A32 32 0 0 1 10 30M-10 30A32 32 0 0 1-30 10M-30-10A32 32 0 0 1-10-30"/><circle r="14" fill="#14653f"/></svg></button><small style="align-self:center">v4</small></header>
+<div id="map"></div><div id="list"></div>
+<footer><input id="q" placeholder="Buscar un lugar…"><button id="add" aria-label="Buscar"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M5 2l7 6-7 6" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+<div style="flex-basis:100%;display:flex;gap:6px;justify-content:center"><button id="save">Hacer copia</button><button id="load">Recuperar</button></div><input id="file" type="file" accept=".json" hidden></footer>
+<dialog id="dlg"></dialog>
+<script>
+const $=id=>document.getElementById(id),NONE='Sin categoría';
+const read=(k,d)=>{try{return JSON.parse(localStorage[k])||d}catch(e){return d}};
+const es={Food:'Comida',Shop:'Tiendas',Sight:'Visitas'},tr=c=>es[c]||c;
+let places=read('places',[]),cats=read('cats',['Food','Shop','Sight']).map(tr);
+places.forEach(p=>p.cat=tr(p.cat));
+const map=L.map('map').setView([48.8566,2.3522],13);
+L.maplibreGL({style:'https://tiles.openfreemap.org/styles/positron'}).addTo(map);
+const pins=L.layerGroup().addTo(map);let here,dot,watch;
+function persist(){
+ places.forEach(p=>{if(p.cat!==NONE&&!cats.includes(p.cat))cats.push(p.cat)});
+ try{localStorage.places=JSON.stringify(places);localStorage.cats=JSON.stringify(cats)}catch(e){alert('No se pudo guardar. Haz una copia.')}
+}
+function fill(){
+ const v=$('cat').value,all=places.some(p=>p.cat===NONE)?[...cats,NONE]:cats;
+ $('cat').replaceChildren(new Option('Todas',''),...all.map(c=>new Option(c,c)));
+ $('cat').value=all.includes(v)?v:'';
+}
+const update=()=>{persist();fill();draw()};
+const button=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b};
+function ask(title,options,extra){
+ return new Promise(done=>{
+  const d=$('dlg'),end=v=>{d.close();done(v)},t=document.createElement('strong');t.textContent=title;
+  d.replaceChildren(t,...(extra?[extra]:[]),...options.map(([label,v])=>button(label,()=>end(v))),button('Cancelar',()=>end(null)));
+  d.oncancel=()=>done(null);d.showModal();
+ });
+}
+const dropdown=value=>{const s=document.createElement('select');s.append(...cats.map(c=>new Option(c,c)));if(cats.includes(value))s.value=value;return s};
+async function chooseCat(value){
+ if(!cats.length)return NONE;
+ const s=dropdown(value);return await ask('Categoría',[['Guardar',1]],s)?s.value:null;
+}
+const from=()=>here||map.getCenter();
+const far=d=>d<1000?Math.round(d)+' m':(d/1000).toFixed(1)+' km';
+async function menu(p){
+ const a=await ask(p.name,[['Renombrar','name'],['Cambiar categoría','cat'],['Borrar','del']]);
+ if(a==='name'){const n=(prompt('Nuevo nombre',p.name)||'').trim();if(n)p.name=n}
+ if(a==='cat')p.cat=await chooseCat(p.cat)||p.cat;
+ if(a==='del'&&await ask('¿Borrar '+p.name+'?',[['Sí, borrar',1]]))places.splice(places.indexOf(p),1);
+ update();
+}
+function draw(hop){
+ pins.clearLayers();$('list').textContent='';
+ const r=+$('radius').value,c=$('cat').value,o=from();
+ places.map(p=>({p,d:map.distance(o,[p.lat,p.lng])}))
+ .filter(x=>(!r||x.d<=r)&&(!c||x.p.cat===c)).sort((a,b)=>a.d-b.d)
+ .forEach(({p,d})=>{
+  const text=document.createElement('span');text.textContent=p.name+' · '+far(d);
+  L.marker([p.lat,p.lng],{icon:L.divIcon({className:(c?'red':'')+(hop?' hop':''),html:'<div class="pin"></div>',iconSize:[18,18]})}).bindPopup(text.cloneNode(true)).addTo(pins);
+  text.onclick=()=>window.open(`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=walking`,'_blank');
+  const more=button('⋯',()=>menu(p));more.ariaLabel='Opciones';
+  const row=document.createElement('div');row.className='row';row.append(text,more);$('list').append(row);
+ });
+ if(!$('list').children.length)$('list').textContent='No hay lugares guardados aquí.';
+}
+async function add(lat,lng,suggest){
+ const name=(prompt('Nombre del lugar',suggest||'')||'').trim();if(!name)return;
+ const cat=await chooseCat($('cat').value);if(!cat)return;
+ places.push({name,lat,lng,cat});update();
+}
+map.on('click',e=>add(e.latlng.lat,e.latlng.lng));
+map.on('moveend',()=>{if(!here)draw()});
+$('add').onclick=async()=>{
+ const q=$('q').value.trim();if(!q)return;
+ const m=q.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/)||q.match(/(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
+ if(m){await add(+m[1],+m[2]);$('q').value='';return}
+ try{
+  const o=L.latLng(from()),box=[o.lng-.2,o.lat+.15,o.lng+.2,o.lat-.15].join();
+  const j=await(await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=8&accept-language=es&viewbox=${box}&q=${encodeURIComponent(q)}`)).json();
+  if(!j.length)return alert('No encontré nada. Agrega la ciudad o toca el mapa.');
+  const found=j.map(x=>({x,d:map.distance(o,[+x.lat,+x.lon])})).sort((a,b)=>a.d-b.d);
+  const x=await ask(here?'Distancia desde ti':'Distancia desde el centro del mapa',found.map(f=>[f.x.display_name.split(',').slice(0,3).join(',')+' · '+far(f.d),f.x]));
+  if(!x)return;
+  map.setView([+x.lat,+x.lon],17);await add(+x.lat,+x.lon,x.display_name.split(',')[0]);$('q').value='';
+ }catch(e){alert('La búsqueda falló. Revisa tu conexión.')}
+};
+$('radius').onchange=()=>draw();
+$('cat').onchange=()=>{
+ const c=$('cat').value;
+ if(c){$('radius').value='0';const pts=places.filter(p=>p.cat===c).map(p=>[p.lat,p.lng]);if(pts.length)map.fitBounds(pts,{padding:[40,40],maxZoom:16,animate:false})}
+ draw(!!c);
+};
+$('edit').onclick=async()=>{
+ const s=dropdown($('cat').value),a=await ask('Categorías',[['Renombrar','name'],['Borrar','del'],['Nueva categoría','new']],s),old=s.value;
+ if(a==='new'||(a==='name'&&old)){
+  const n=(prompt('Nombre de la categoría',a==='name'?old:'')||'').trim();if(!n||cats.includes(n)||n===NONE)return;
+  if(a==='new')cats.push(n);else{cats[cats.indexOf(old)]=n;places.forEach(p=>{if(p.cat===old)p.cat=n})}
+ }else if(a==='del'&&old&&await ask('¿Borrar '+old+'? Sus lugares no se borran.',[['Sí, borrar',1]])){
+  cats.splice(cats.indexOf(old),1);places.forEach(p=>{if(p.cat===old)p.cat=NONE});
+ }else return;
+ update();
+};
+let heading,listening;
+function point(){
+ const b=dot&&dot.getElement()&&dot.getElement().querySelector('b');
+ if(b&&heading!==undefined){b.style.display='block';b.style.transform=`rotate(${heading}deg)`}
+}
+function turn(e){
+ let h=e.webkitCompassHeading;
+ if(h===undefined){if(!e.absolute||e.alpha===null)return;h=360-e.alpha}
+ heading=(h+((screen.orientation&&screen.orientation.angle)??window.orientation??0))%360;point();
+}
+async function compass(){
+ if(listening||!window.DeviceOrientationEvent)return;
+ try{if(DeviceOrientationEvent.requestPermission&&await DeviceOrientationEvent.requestPermission()!=='granted')return}catch(e){return}
+ listening=true;
+ addEventListener('ondeviceorientationabsolute' in window?'deviceorientationabsolute':'deviceorientation',turn);
+}
+const found=()=>$('me').classList.remove('busy');
+$('me').onclick=()=>{
+ compass();
+ if(here){map.setView(here,16);return}
+ if(watch!==undefined)navigator.geolocation.clearWatch(watch);
+ $('me').classList.add('busy');
+ watch=navigator.geolocation.watchPosition(p=>{
+  const first=!here;here=L.latLng(p.coords.latitude,p.coords.longitude);found();
+  if(!dot){dot=L.marker(here,{icon:L.divIcon({className:'',html:'<div class="me"><b></b><i></i></div>',iconSize:[60,60],iconAnchor:[30,30]}),interactive:false,zIndexOffset:1000}).addTo(map);point()}else dot.setLatLng(here);
+  if(first)map.setView(here,16);draw()},
+ e=>{if(here)return;found();alert(e.code===1?'La ubicación está bloqueada. Actívala en Ajustes para este navegador y recarga.':'No pude encontrar tu ubicación. Inténtalo otra vez.')},
+ {enableHighAccuracy:true,timeout:20000});
+};
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({places,cats})],{type:'application/json'}));a.download='mappit-backup.json';a.click()};
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async e=>{try{
+ const d=JSON.parse(await e.target.files[0].text()),j=Array.isArray(d)?d:d.places;
+ (d.cats||[]).map(tr).forEach(c=>{if(!cats.includes(c))cats.push(c)});
+ j.filter(p=>p.name&&isFinite(p.lat)&&isFinite(p.lng)).forEach(p=>{p.cat=tr(p.cat);if(!places.some(o=>o.name===p.name&&o.lat===p.lat))places.push(p)});
+ update()}catch(x){alert('Ese no es un archivo de copia.')}};
+fill();draw();
+</script></body></html>
